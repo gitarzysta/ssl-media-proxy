@@ -31,6 +31,7 @@ func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 	st := p.begin(r, &url.URL{Scheme: "tunnel", Host: r.Host})
 	defer p.end(st)
 	st.setNote("tunnel: the client does its own TLS")
+	p.tunnels.Add(1)
 
 	ctx, cancel := context.WithTimeout(r.Context(), dialTimeout)
 	up, err := p.dial(ctx, "tcp", r.Host)

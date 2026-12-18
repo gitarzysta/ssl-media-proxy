@@ -329,4 +329,17 @@ func TestConnectTunnel(t *testing.T) {
 	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || string(body) != "through the tunnel" {
 		t.Errorf("got %d %q", resp.StatusCode, body)
 	}
+
+	// The status page then says that a client is set up as for an ordinary proxy, and how to do better
+	page, err := http.Get(px.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer page.Body.Close()
+	html, _ := io.ReadAll(page.Body)
+	for _, want := range []string{`"ssl://` + proxyURL.Host + `";`, "1 request since the start came as a tunnel"} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("the status page lacks %q", want)
+		}
+	}
 }

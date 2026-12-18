@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -59,9 +60,12 @@ func (s *stream) view(live bool) streamView {
 }
 
 type statusView struct {
-	Since  string       `json:"since"`
-	Active []streamView `json:"active"`
-	Recent []streamView `json:"recent"` // newest first
+	Since   string       `json:"since"`
+	Version string       `json:"version"`
+	Addr    string       `json:"-"`       // this proxy as the visitor reached it, for the examples on the page
+	Tunnels int64        `json:"tunnels"` // CONNECT requests since the start: clients that did their own TLS
+	Active  []streamView `json:"active"`
+	Recent  []streamView `json:"recent"` // newest first
 }
 
 func (p *proxy) status() statusView {
@@ -74,7 +78,7 @@ func (p *proxy) status() statusView {
 	p.mu.Unlock()
 
 	sort.Slice(active, func(i, j int) bool { return active[i].id < active[j].id })
-	v := statusView{Since: p.started.Format(time.RFC3339), Active: []streamView{}, Recent: []streamView{}}
+	v := statusView{Since: p.started.Format(time.RFC3339), Version: version, Tunnels: p.tunnels.Load(), Active: []streamView{}, Recent: []streamView{}}
 	for _, s := range active {
 		v.Active = append(v.Active, s.view(true))
 	}
@@ -102,9 +106,28 @@ th,td{text-align:left;padding:4px 8px;border-bottom:1px solid #8884;vertical-ali
 td.n{text-align:right;white-space:nowrap}
 .t{word-break:break-all}.dim{opacity:.65}
 .wrap{overflow-x:auto}
+pre{background:#8882;padding:8px 12px;border-radius:6px;overflow-x:auto}
+details{margin:12px 0}summary{cursor:pointer;font-weight:600}
+.warn{border-left:4px solid #c80;padding:4px 12px}
 </style>
 <h1>ssl-media-proxy</h1>
-<p class="dim">Running since {{.Since}}. Times are in ms; "headers" and "first byte" are counted from the client's request.</p>
+<details{{if or .Tunnels (not .Recent)}} open{{end}}>
+<summary>How to use this proxy</summary>
+<p>A radio gets the full service (the proxy makes the https connection, plays HLS, shares stations, passes titles on) when it
+asks with the whole address of the station in the request line, <code>https://</code> included.</p>
+<p>With the ESP32-audioI2S library, in a version that has the <code>proxy</code> field in <code>RequestPolicy</code>:</p>
+<pre>Audio::RequestPolicy p = Audio::POLICY_CURRENT;
+p.proxy = "ssl://{{.Addr}}";
+audio.setRequestPolicy(p);</pre>
+<p>Written as <code>"http://{{.Addr}}"</code> it also works, as with any HTTP proxy, but only half: http stations get the
+full service, while https stations go through a tunnel, and the radio still does the encryption itself.</p>
+<p>To try it from a computer:</p>
+<pre>curl --request-target https://example.com/live.mp3 http://{{.Addr}} -o test.mp3
+curl -x http://{{.Addr}} http://example.com:8000/live -o test.mp3</pre>
+{{if .Tunnels}}<p class="warn">{{.Tunnels}} request{{if ne .Tunnels 1}}s{{end}} since the start came as a tunnel (CONNECT). Those clients are set up
+as for an ordinary proxy and do their own TLS. They would start faster with <code>ssl://{{.Addr}}</code>.</p>{{end}}
+</details>
+<p class="dim">Version {{.Version}}, running since {{.Since}}. Times are in ms; "headers" and "first byte" are counted from the client's request.</p>
 {{define "rows"}}{{range .}}<tr>
 <td class="n">{{.ID}}</td><td>{{.Client}}</td>
 <td class="t">{{.Target}}{{if .Upstream}}<br><span class="dim">at {{.Upstream}}</span>{{end}}{{if .Location}}<br><span class="dim">→ {{.Location}}</span>{{end}}</td>
@@ -121,7 +144,12 @@ td.n{text-align:right;white-space:nowrap}
 <p class="dim">r = TLS session resumed, k = connection reused. <a href="/status.json">JSON</a></p>
 `))
 
-func (p *proxy) statusPage(w http.ResponseWriter, _ *http.Request) {
+func (p *proxy) statusPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	statusTmpl.Execute(w, p.status())
+	v := p.status()
+	// The address in the browser's bar reached the proxy, so it is the one to put in a client
+	if v.Addr = r.Host; !strings.Contains(v.Addr, ":") {
+		v.Addr += ":80"
+	}
+	statusTmpl.Execute(w, v)
 }

@@ -33,6 +33,7 @@ type proxy struct {
 	client   *http.Client    // passes redirects on to the radio
 	follow   *http.Client    // follows them: for what the proxy fetches itself (HLS)
 	limits   limits
+	tunnels  atomic.Int64                                                      // CONNECT requests served
 	dial     func(ctx context.Context, network, addr string) (net.Conn, error) // to a station, by the proxy's rules
 	refusals refusals
 	started  time.Time
