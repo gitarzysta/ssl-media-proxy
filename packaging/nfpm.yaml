@@ -1,0 +1,37 @@
+# Built by packaging/build.sh, which sets VERSION and ARCH.
+name: ssl-media-proxy
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: gitarzysta <gitarzysta@ssl-media-proxy.invalid>
+description: |
+  Stream proxy that does TLS for small internet radios.
+  A radio on a microcontroller sends its normal request over plain HTTP; the
+  proxy makes the encrypted connection to the station and checks the certificate.
+homepage: https://github.com/gitarzysta/ssl-media-proxy
+license: See the repository
+contents:
+  - src: build/ssl-media-proxy-pkgbin
+    dst: /usr/bin/ssl-media-proxy
+    file_info:
+      mode: 0755
+  - src: packaging/ssl-media-proxy.service
+    dst: /lib/systemd/system/ssl-media-proxy.service
+    file_info:
+      mode: 0644
+  - src: packaging/ssl-media-proxy.env
+    dst: /etc/ssl-media-proxy/ssl-media-proxy.env
+    type: config|noreplace
+    file_info:
+      mode: 0644
+# The certificate authorities the stations' certificates are checked against.
+depends:
+  - ca-certificates
+scripts:
+  postinstall: packaging/postinstall.sh
+  preremove: packaging/preremove.sh
+rpm:
+  # Not the name of the machine that built it, so that any two builds match.
+  buildhost: build.invalid

@@ -1,0 +1,19 @@
+[Unit]
+Description=ssl-media-proxy, a stream proxy that does TLS for small internet radios
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Options go in SSL_MEDIA_PROXY_ARGS in this file.
+EnvironmentFile=-/etc/ssl-media-proxy/ssl-media-proxy.env
+ExecStart=/usr/bin/ssl-media-proxy $SSL_MEDIA_PROXY_ARGS
+Restart=always
+RestartSec=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+services:
+  ssl-media-proxy:
+    # The published image. `docker compose up -d --build` builds it from this source instead.
+    image: ghcr.io/gitarzysta/ssl-media-proxy:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8787:8787" # requests passed on over http
+      - "8788:8788" # requests passed on over https
+    # Behind Docker's bridge every client seems to come from a private address, which is
+    # what the default of -clients allows. To limit clients, use host networking:
+    # network_mode: host
+    # command: ["-clients", "192.0.2.0/24"]
