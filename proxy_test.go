@@ -273,12 +273,39 @@ func TestPrivateTargetsRefused(t *testing.T) {
 	p := newProxy(config{idle: 2 * time.Second, upstream6: true})
 	px := httptest.NewServer(handler{p, "http"})
 	defer px.Close()
-	resp, err := through(px, station.URL+"/live")
+	conn, err := net.Dial("tcp", px.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "GET %s/live HTTP/1.1\r\nHost: %s\r\n\r\n", station.URL, strings.TrimPrefix(station.URL, "http://"))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway || station.total.Load() != 0 {
 		t.Errorf("a station on this machine: status %d, %d connections made", resp.StatusCode, station.total.Load())
+	}
+}
+
+// Behind a port mapping, as in Docker, the proxy is asked for its pages under a name and a
+// port it does not know as its own
+func TestOwnPagesBehindPortMapping(t *testing.T) {
+	p := newProxy(config{idle: 2 * time.Second, upstream6: true})
+	px := httptest.NewServer(handler{p, "http"})
+	defer px.Close()
+	for _, host := range []string{"192.168.1.20:18787", "nas:9000", "proxy.lan", "localhost:1"} {
+		req, _ := http.NewRequest("GET", px.URL+"/healthz", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || string(body) != "ok\n" {
+			t.Errorf("Host %s: got %d %q", host, resp.StatusCode, body)
+		}
 	}
 }

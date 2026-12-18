@@ -234,22 +234,40 @@ func (p *proxy) limited(w http.ResponseWriter, r *http.Request, target *url.URL)
 	p.serve(w, r, target)
 }
 
-// self says whether the Host header names this very port of this machine rather than a
-// station. A station on another port of this machine is still a station.
+// self says whether a request is for the proxy's own pages rather than for a station: it
+// is written as to a web server (a path, not a whole address) and its Host names this
+// machine. Behind Docker's port mapping the proxy cannot know its outside name or port, so
+// unless it was told to fetch from private addresses too, every private address and local
+// name counts as this machine: none of them could be a station anyway.
 func (p *proxy) self(r *http.Request) bool {
-	host, port, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		return false // no port: port 80 or 443 of something
+	if r.URL.IsAbs() {
+		return false
 	}
+	host, port := r.Host, ""
+	if h, pt, err := net.SplitHostPort(r.Host); err == nil {
+		host, port = h, pt
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	ip := net.ParseIP(host)
+	if !p.cfg.privateTargets {
+		if ip != nil {
+			return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+		}
+		for _, end := range []string{".local", ".lan", ".home", ".internal", ".localdomain"} {
+			if strings.HasSuffix(host, end) {
+				return true
+			}
+		}
+		return !strings.Contains(host, ".") || p.names[host]
+	}
+	// A station may be on another port of this very machine: only our own port is us
 	la, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
 	if la == nil || port != strconv.Itoa(la.Port) {
 		return false
 	}
-	host = strings.ToLower(strings.Trim(host, "[]"))
 	if host == "localhost" || p.names[host] {
 		return true
 	}
-	ip := net.ParseIP(host)
 	if ip == nil {
 		return false
 	}

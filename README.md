@@ -122,7 +122,7 @@ connection again.
 
 ## Status
 
-`http://proxy:8787/` (the proxy asked for by its own name) lists the streams playing now and the last hundred finished ones, with
+`http://proxy:8787/` (the proxy asked as a web server, by a local name or address) lists the streams playing now and the last hundred finished ones, with
 start times and the state of each upstream connection. `/status.json` has the same as JSON,
 `/healthz` answers `ok`.
 
