@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -307,5 +308,25 @@ func TestOwnPagesBehindPortMapping(t *testing.T) {
 		if resp.StatusCode != 200 || string(body) != "ok\n" {
 			t.Errorf("Host %s: got %d %q", host, resp.StatusCode, body)
 		}
+	}
+}
+
+// CONNECT, as ordinary proxies carry https: bytes both ways, the client does the TLS
+func TestConnectTunnel(t *testing.T) {
+	station := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "through the tunnel")
+	}))
+	defer station.Close()
+	_, px := testProxy(t, "http")
+	proxyURL, _ := url.Parse(px.URL)
+	client := station.Client()
+	client.Transport.(*http.Transport).Proxy = http.ProxyURL(proxyURL)
+	resp, err := client.Get(station.URL + "/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || string(body) != "through the tunnel" {
+		t.Errorf("got %d %q", resp.StatusCode, body)
 	}
 }

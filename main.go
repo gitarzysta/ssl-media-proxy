@@ -2,8 +2,8 @@
 // The radio sends a plain HTTP request; the proxy does the TLS handshake and carries the
 // internet side of the connection on this machine's TCP stack.
 //
-// The radio sends the request it would send to the station, with the station in the Host
-// header, but to this machine: port 8787 for http stations, port 8788 for https ones.
+// The radio asks it as it would ask any HTTP proxy, on port 8787, with the whole address of
+// the station in the request line; an https:// address is allowed there too.
 package main
 
 import (
@@ -48,7 +48,7 @@ func main() {
 	var clients string
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.StringVar(&cfg.listenHTTP, "http", ":8787", "listen here; requests go on over http, or over https when they carry X-Forwarded-Proto: https")
-	flag.StringVar(&cfg.listenTLS, "tls", ":8788", "a second port whose requests always go on over https, for clients that cannot add a header; empty for none")
+	flag.StringVar(&cfg.listenTLS, "tls", "", "a second port, such as :8788, whose requests always go on over https: for clients that can neither write https:// in the request line nor add a header; none unless given")
 	flag.StringVar(&clients, "clients", "",
 		"comma separated networks allowed to use the proxy (empty: private, link-local and loopback addresses)")
 	flag.BoolVar(&cfg.privateTargets, "private-targets", false, "also fetch from private and loopback addresses (off: the proxy cannot be used to reach machines of its own network)")
@@ -112,7 +112,10 @@ func main() {
 		}
 		go func() { errs <- srv.Serve(ln) }()
 	}
-	log.Printf("ssl-media-proxy %s: %s passes on over http or as X-Forwarded-Proto says, %q always over https", version, cfg.listenHTTP, cfg.listenTLS)
+	log.Printf("ssl-media-proxy %s listening on %s", version, cfg.listenHTTP)
+	if cfg.listenTLS != "" {
+		log.Printf("and on %s, where every request goes on over https", cfg.listenTLS)
+	}
 	for range servers {
 		if err := <-errs; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)

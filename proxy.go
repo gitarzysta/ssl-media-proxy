@@ -33,6 +33,7 @@ type proxy struct {
 	client   *http.Client    // passes redirects on to the radio
 	follow   *http.Client    // follows them: for what the proxy fetches itself (HLS)
 	limits   limits
+	dial     func(ctx context.Context, network, addr string) (net.Conn, error) // to a station, by the proxy's rules
 	refusals refusals
 	started  time.Time
 
@@ -67,6 +68,12 @@ func newProxy(cfg config) *proxy {
 			}
 			return nil
 		}
+	}
+	p.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if !cfg.upstream6 {
+			network = "tcp4"
+		}
+		return dialer.DialContext(ctx, network, addr)
 	}
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if !cfg.upstream6 {
@@ -176,7 +183,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodConnect {
-		http.Error(w, "no tunnels here: this proxy does the TLS itself, ask for https://host/path in the request line", http.StatusMethodNotAllowed)
+		p.tunnel(w, r)
 		return
 	}
 	if r.Host == "" {

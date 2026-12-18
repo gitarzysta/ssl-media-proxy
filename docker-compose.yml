@@ -5,8 +5,7 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "8787:8787" # requests passed on over http
-      - "8788:8788" # requests passed on over https
+      - "8787:8787"
     # Behind Docker's bridge every client seems to come from a private address, which is
     # what the default of -clients allows. To limit clients, use host networking:
     # network_mode: host

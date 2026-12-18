@@ -6,6 +6,8 @@
 #   packaging/build.sh 0.99
 set -eu
 cd "$(dirname "$0")/.."
+# Files come out with the same permissions whoever builds them
+umask 022
 export CGO_ENABLED=0
 # Exactly the Go in .go-version, whatever the machine has: a newer one is not
 # used, an older or missing one is fetched. The programs are the same everywhere.
@@ -45,8 +47,11 @@ if [ "${1:-}" = "--one" ]; then
   bin=build/$n/ssl-media-proxy
   [ "$os" = windows ] && bin=$bin.exe
   mkdir -p "build/$n"
-  GOOS=$os GOARCH=$arch GOARM=${arm#-} go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$bin" .
+  GOOS=$os GOARCH=$arch GOARM=${arm#-} go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$VERSION" -o "$bin" .
   cp README.md "build/$n/"
+  # the checkout's permissions depend on who checked it out
+  chmod 644 "build/$n/README.md"
+  chmod 755 "build/$n" "$bin"
   find "build/$n" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
   if [ "$os" = windows ]; then
     (cd build && find "$n" | sort | zip -X -q "../dist/$n.zip" -@)

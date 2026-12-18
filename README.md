@@ -27,11 +27,14 @@ setting can use it for those. Try it with curl:
     curl -x http://proxy:8787 http://example.com:8000/live
     curl --request-target https://example.com/live.mp3 http://proxy:8787
 
-A client that cannot change its request line has two other ways. It can send the request
-as it would to the station (`GET /live.mp3`, `Host: example.com`) and add the header
-`X-Forwarded-Proto: https`; without the header the proxy uses http. Or it can send that
-request to the second port, 8788, where everything goes to the station over https
-(`-tls ""` closes that port).
+It is also an ordinary HTTP proxy for clients that know nothing else: `CONNECT host:443`
+opens a plain tunnel, as on any proxy. The client then does its TLS itself and gets none of
+what is described below, but all its streams can go one way.
+
+A client that can do neither has two other ways. It can send the request as it would to the
+station (`GET /live.mp3`, `Host: example.com`) and add the header `X-Forwarded-Proto: https`;
+without the header the proxy uses http. Or the proxy can be started with a second port,
+`-tls :8788`, where every such request goes to the station over https.
 
 ## What it does to the traffic
 
@@ -139,7 +142,7 @@ It is one program without dependencies, so it also suits a Raspberry Pi left in 
 - **Docker:** `docker compose up -d` with the `docker-compose.yml` here.
 - **From source:** `make install` builds it and sets up the same systemd service.
 
-Options: `-http :8787`, `-tls :8788`, `-clients` (networks allowed to use the proxy; private
+Options: `-http :8787`, `-tls` (a second port, off unless given), `-clients` (networks allowed to use the proxy; private
 addresses by default), `-private-targets` (also fetch from private addresses), `-per-client 4`, `-max-streams 64`,
 `-per-minute 120`, `-passthrough`, `-remember 20s`, `-idle 30s`,
 `-hls=false`, `-share=false`, `-burst 64` (KB), `-linger 10s`, `-listen6` (accept clients over IPv6 too; by default only IPv4, which is all

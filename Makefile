@@ -1,5 +1,5 @@
 build:
-	go build -trimpath -ldflags "-X main.version=$$(packaging/version.sh)" -o ssl-media-proxy .
+	go build -trimpath -buildvcs=false -ldflags "-X main.version=$$(packaging/version.sh)" -o ssl-media-proxy .
 
 test:
 	go vet ./...

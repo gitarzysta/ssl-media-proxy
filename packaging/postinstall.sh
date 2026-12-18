@@ -8,6 +8,6 @@ if [ -d /run/systemd/system ]; then
     systemctl enable --now ssl-media-proxy >/dev/null 2>&1 || true
   fi
 fi
-echo "ssl-media-proxy: port 8787 passes requests on over http, port 8788 over https."
+echo "ssl-media-proxy listens on port 8787."
 echo "Options: /etc/ssl-media-proxy/ssl-media-proxy.env. Status page: http://THIS-MACHINE:8787/"
 exit 0
