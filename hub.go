@@ -26,13 +26,20 @@ type hub struct {
 	codec    string      // mp3 or aac
 	upstream string      // where the station was reached
 
-	mu     sync.Mutex
-	recent []byte // the last audio, for clients that join
-	meta   string // the metadata text now in force: StreamTitle='…';
-	subs   map[*sub]bool
-	ended  bool
-	reason string
-	linger *time.Timer
+	mu          sync.Mutex
+	recent      []piece // the last audio, for clients that join
+	recentBytes int
+	meta        string // the metadata text now in force: StreamTitle='…';
+	subs        map[*sub]bool
+	ended       bool
+	reason      string
+	linger      *time.Timer
+}
+
+// piece is audio as it came in
+type piece struct {
+	at time.Time
+	b  []byte
 }
 
 // sub is one client's place in a hub
@@ -111,9 +118,12 @@ func (h *hub) join() *sub {
 		s.ch <- item{meta: h.meta, isMeta: true}
 	}
 	if len(h.recent) > 0 {
+		var all []byte
+		for _, pc := range h.recent {
+			all = append(all, pc.b...)
+		}
 		// from a frame boundary, so the client's decoder starts cleanly
-		from := frameStart(h.recent, h.codec)
-		s.ch <- item{audio: append([]byte(nil), h.recent[from:]...)}
+		s.ch <- item{audio: all[frameStart(all, h.codec):]}
 	}
 	h.subs[s] = true
 	return s
@@ -183,11 +193,20 @@ func (h *hub) audio(b []byte) {
 	if len(b) == 0 {
 		return
 	}
-	if keep := h.p.cfg.burst; keep > 0 && h.key != "" {
+	// A client that joins first gets what came in over the last seconds (burstTime), and at
+	// least burst bytes: as much audio in hand as a client that started the stream. A fixed
+	// amount would not do, as some sources deliver in lumps seconds apart (HLS segments,
+	// servers that send 16 KB at a time).
+	if h.key != "" && (h.p.cfg.burst > 0 || h.p.cfg.burstTime > 0) {
+		now := time.Now()
 		h.mu.Lock()
-		h.recent = append(h.recent, b...)
-		if len(h.recent) > 2*keep {
-			h.recent = append(h.recent[:0], h.recent[len(h.recent)-keep:]...)
+		h.recent = append(h.recent, piece{now, b})
+		h.recentBytes += len(b)
+		for len(h.recent) > 1 && now.Sub(h.recent[0].at) > h.p.cfg.burstTime &&
+			h.recentBytes-len(h.recent[0].b) >= h.p.cfg.burst {
+			h.recentBytes -= len(h.recent[0].b)
+			h.recent[0] = piece{}
+			h.recent = h.recent[1:]
 		}
 		h.mu.Unlock()
 	}

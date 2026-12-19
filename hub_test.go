@@ -175,3 +175,44 @@ func TestFrameStart(t *testing.T) {
 		t.Errorf("MP3: frame found at %d, want 317", at)
 	}
 }
+
+// A source that delivers in lumps: a client that joins between two of them must get the
+// whole last lump, not 64 KB of it, or it runs dry before the next one
+func TestJoinerGetsTheLastSeconds(t *testing.T) {
+	lump := adts(8000, 9) // 216 KB, more than the 64 KB (and twice that) a fixed burst kept
+	station := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/aac")
+		w.Write(lump)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer station.Close()
+	_, px := testProxy(t, "http")
+	a, err := through(px, station.URL+"/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Body.Close()
+	listen(t, a, len(lump))
+	b, err := through(px, station.URL+"/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Body.Close()
+	if !strings.Contains(b.Header.Get("X-Media-Proxy-Timing"), "shared") {
+		t.Fatalf("the second client did not join: %v", b.Header)
+	}
+	got := make(chan int, 1)
+	go func() {
+		n, _ := io.ReadFull(b.Body, make([]byte, len(lump)))
+		got <- n
+	}()
+	select {
+	case n := <-got:
+		if n != len(lump) {
+			t.Errorf("the joining client got %d bytes of %d", n, len(lump))
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the joining client did not get the whole last lump at once")
+	}
+}

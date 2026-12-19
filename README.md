@@ -62,8 +62,9 @@ itself and sends the client one continuous `audio/aac` or `audio/mpeg` stream, a
 ordinary station would. It needs no ffmpeg or other program. The proxy:
 
 - picks the audio variant of a master playlist;
-- follows the live playlist, starting three segments before its end, so the client gets
-  about three segments at once and starts quickly;
+- follows the live playlist, starting about 12 s of audio (and at least three segments)
+  before its end, as far as the playlist reaches back, so the client has that much in hand;
+  it reloads the playlist every segment length, counted from the previous reload;
 - takes the audio out of MPEG-TS segments (AAC or MP3, also next to a video track);
 - turns fragmented MP4 (CMAF) segments with AAC into plain AAC frames, using the settings
   from the initialisation segment;
@@ -110,8 +111,9 @@ cannot be converted goes to the client as it came.
 When several clients play the same station, the proxy plays it once. The first client opens
 the station; the others join the running stream:
 
-- A client that joins is first sent the last 64 KB of audio (`-burst`), starting at a frame,
-  so it fills its buffer at once and starts in a few milliseconds.
+- A client that joins is first sent the audio that came in over the last 12 s (`-burst-time`),
+  and at least 64 KB (`-burst`), starting at a frame. It then has as much in hand as the
+  client that started the stream, even when the source delivers in lumps seconds apart.
 - Every client gets ICY metadata blocks of its own, so a joiner sees the current title
   straight away.
 - A client that reads too slowly is dropped alone.
@@ -145,7 +147,7 @@ It is one program without dependencies, so it also suits a Raspberry Pi left in 
 Options: `-http :8787`, `-tls` (a second port, off unless given), `-clients` (networks allowed to use the proxy; private
 addresses by default), `-private-targets` (also fetch from private addresses), `-per-client 4`, `-max-streams 64`,
 `-per-minute 120`, `-passthrough`, `-remember 20s`, `-idle 30s`,
-`-hls=false`, `-share=false`, `-burst 64` (KB), `-linger 10s`, `-listen6` (accept clients over IPv6 too; by default only IPv4, which is all
+`-hls=false`, `-share=false`, `-burst 64` (KB), `-burst-time 12s`, `-linger 10s`, `-listen6` (accept clients over IPv6 too; by default only IPv4, which is all
 these radios speak), `-upstream6=false` (reach stations over IPv4 only), `-user-agent`,
 `-version`.
 

@@ -16,7 +16,7 @@ import (
 
 // testProxy starts one port of the proxy, passing on over the given scheme
 func testProxy(t *testing.T, scheme string) (*proxy, *httptest.Server) {
-	p := newProxy(config{idle: 2 * time.Second, foldHLS: true, upstream6: true, share: true, burst: 64 << 10, linger: 300 * time.Millisecond, privateTargets: true})
+	p := newProxy(config{idle: 2 * time.Second, foldHLS: true, upstream6: true, share: true, burst: 64 << 10, burstTime: 12 * time.Second, linger: 300 * time.Millisecond, privateTargets: true})
 	srv := httptest.NewServer(handler{p, scheme})
 	t.Cleanup(srv.Close)
 	return p, srv

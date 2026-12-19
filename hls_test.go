@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // adts makes n AAC frames with recognisable payloads
@@ -186,10 +187,10 @@ func TestLiveHLSBecomesOneStream(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "audio/aac" {
 		t.Fatalf("content type %q", ct)
 	}
-	// The first playlist has segments 1-4 and the stream is joined three before its end;
-	// later playlists add 5, 6, ...
+	// The first playlist has segments 1-4, 4 s of audio: the stream is joined at its
+	// beginning, as it does not reach back 12 s; later playlists add 5, 6, ...
 	got := readFrames(t, resp.Body, 12)
-	want := []byte{2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7}
+	want := []byte{1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6}
 	if !bytes.Equal(got, want) {
 		t.Errorf("segments came as %v, want %v", got, want)
 	}
@@ -447,8 +448,89 @@ func TestHLSSequenceNumberThatNeverMoves(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	got := readFrames(t, resp.Body, 10)
-	want := []byte{2, 2, 3, 3, 4, 4, 5, 5, 6, 6}
+	want := []byte{1, 1, 2, 2, 3, 3, 4, 4, 5, 5}
 	if !bytes.Equal(got, want) {
+		t.Errorf("segments came as %v, want %v", got, want)
+	}
+}
+
+func TestHLSLiveStart(t *testing.T) {
+	segs := func(n int, d time.Duration) *mediaPlaylist {
+		pl := &mediaPlaylist{target: 6 * time.Second}
+		for i := 0; i < n; i++ {
+			pl.segments = append(pl.segments, hlsSegment{uri: fmt.Sprint(i), dur: d})
+		}
+		return pl
+	}
+	for _, c := range []struct {
+		n    int
+		dur  time.Duration
+		want int
+	}{
+		{20, time.Second, 8},     // 12 short segments
+		{10, 6 * time.Second, 7}, // three, though 12 s would be two
+		{3, 2 * time.Second, 0},  // the whole playlist, as it does not reach back further
+		{10, 0, 7},               // no durations given: the target counts
+	} {
+		if got := segs(c.n, c.dur).liveStart(); got != c.want {
+			t.Errorf("%d segments of %s: start at %d, want %d", c.n, c.dur, got, c.want)
+		}
+	}
+}
+
+// A server that is slow with its segments, and whose target duration is longer than its
+// segments: the proxy must reload at the segments' pace, counted from the last reload, or it
+// falls further behind the live edge than the playlist reaches back
+func TestHLSKeepsUpWithSlowSegments(t *testing.T) {
+	start := time.Now()
+	published := func() int { return 3 + int(time.Since(start)/time.Second) } // a new 1 s segment every second
+	media := func(int, int) string {
+		last := published()
+		s := fmt.Sprintf("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:%d\n", last-2)
+		for i := last - 2; i <= last; i++ {
+			s += fmt.Sprintf("#EXTINF:1.0,\nseg%d.aac\n", i)
+		}
+		return s
+	}
+	station := hlsStation(t, media, func(i int) []byte {
+		time.Sleep(600 * time.Millisecond) // each segment takes a while
+		return adts(2, byte(i))
+	})
+	_, px := testProxy(t, "http")
+	resp, err := through(px, station.URL+"/radio/media.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// read for 12 s; each segment must arrive within 3 s of its publication
+	worst := time.Duration(0)
+	for time.Since(start) < 12*time.Second {
+		mark := readFrames(t, resp.Body, 2)[0]
+		late := time.Since(start) - time.Duration(int(mark)-3)*time.Second
+		if int(mark) > 3 && late > worst {
+			worst = late
+		}
+	}
+	if worst > 3*time.Second {
+		t.Errorf("a segment arrived %s after it was published", worst)
+	}
+}
+
+// One server answers every playlist with a single segment, always numbered 0, under a new
+// name each time
+func TestHLSOneSegmentPlaylist(t *testing.T) {
+	media := func(first, _ int) string {
+		return fmt.Sprintf("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1,\nseg%d.aac\n", first)
+	}
+	station := hlsStation(t, media, func(i int) []byte { return adts(2, byte(i)) })
+	_, px := testProxy(t, "http")
+	resp, err := through(px, station.URL+"/radio/media.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got := readFrames(t, resp.Body, 6)
+	if want := []byte{1, 1, 2, 2, 3, 3}; !bytes.Equal(got, want) {
 		t.Errorf("segments came as %v, want %v", got, want)
 	}
 }

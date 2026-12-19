@@ -26,7 +26,8 @@ import (
 const (
 	maxPlaylist  = 1 << 20
 	maxSegment   = 32 << 20
-	hlsBehind    = 3 // a live stream is joined this many segments before its end
+	hlsBehind    = 3                // a live stream is joined at least this many segments before its end,
+	hlsLead      = 12 * time.Second // and at least this much audio before it, as far as the playlist goes back
 	masterLevels = 3
 )
 
@@ -53,10 +54,11 @@ func isHLS(text []byte) bool {
 
 type hlsSegment struct {
 	uri    string
-	title  string // from the playlist, often empty
-	mapURI string // initialisation segment, for fragmented MP4
-	keyURI string // AES-128 key, empty for a clear segment
-	iv     []byte // nil: the sequence number
+	dur    time.Duration // from #EXTINF, 0 when not given
+	title  string        // from the playlist, often empty
+	mapURI string        // initialisation segment, for fragmented MP4
+	keyURI string        // AES-128 key, empty for a clear segment
+	iv     []byte        // nil: the sequence number
 }
 
 type mediaPlaylist struct {
@@ -155,6 +157,7 @@ func pickVariant(text []byte) string {
 func parseMedia(text []byte) *mediaPlaylist {
 	pl := &mediaPlaylist{target: 6 * time.Second}
 	var keyURI, title, mapURI string
+	var dur time.Duration
 	var iv []byte
 	for _, l := range lines(text) {
 		switch {
@@ -187,13 +190,18 @@ func parseMedia(text []byte) *mediaPlaylist {
 				pl.refusal = refuse(http.StatusPaymentRequired, "encrypted stream (%s)", a["METHOD"])
 			}
 		case strings.HasPrefix(l, "#EXTINF:"):
-			title = ""
-			if c := strings.IndexByte(l, ','); c >= 0 {
-				title = extinfTitle(l[c+1:])
+			title, dur = "", 0
+			d := l[len("#EXTINF:"):]
+			if c := strings.IndexByte(d, ','); c >= 0 {
+				title = extinfTitle(d[c+1:])
+				d = d[:c]
+			}
+			if s, err := strconv.ParseFloat(strings.TrimSpace(d), 64); err == nil && s > 0 {
+				dur = time.Duration(s * float64(time.Second))
 			}
 		case !strings.HasPrefix(l, "#"):
-			pl.segments = append(pl.segments, hlsSegment{uri: l, title: title, mapURI: mapURI, keyURI: keyURI, iv: iv})
-			title = ""
+			pl.segments = append(pl.segments, hlsSegment{uri: l, dur: dur, title: title, mapURI: mapURI, keyURI: keyURI, iv: iv})
+			title, dur = "", 0
 		}
 	}
 	if len(pl.segments) == 0 && pl.refusal == nil {
@@ -253,15 +261,17 @@ type hlsSession struct {
 	ctx    context.Context
 	header http.Header // what the client sent, for the requests made in its name
 
-	media  *url.URL // the media playlist
-	pl     *mediaPlaylist
-	next   uint64 // sequence number of the next segment to send
-	last   string // name of the last segment sent (segName), to find our place in the next playlist
-	demux  *tsDemux
-	codec  string // aac or mp3
-	keys   map[string][]byte
-	tracks map[string]*mp4Track // by the address of the initialisation segment
-	first  []byte               // audio of the first segment, fetched to learn the codec
+	media   *url.URL // the media playlist
+	pl      *mediaPlaylist
+	next    uint64    // sequence number of the next segment to send
+	last    string    // name of the last segment sent (segName), to find our place in the next playlist
+	loaded  time.Time // when the playlist now in pl was asked for
+	seenSeq uint64    // sequence number the last playlist started with
+	demux   *tsDemux
+	codec   string // aac or mp3
+	keys    map[string][]byte
+	tracks  map[string]*mp4Track // by the address of the initialisation segment
+	first   []byte               // audio of the first segment, fetched to learn the codec
 
 	firstTitle string
 }
@@ -415,6 +425,7 @@ func (h *hlsSession) decrypt(b []byte, seg hlsSegment, seq uint64) ([]byte, erro
 
 // load fetches the media playlist again
 func (h *hlsSession) load() error {
+	h.loaded = time.Now()
 	text, _, err := h.get(h.media, maxPlaylist)
 	if err != nil {
 		return err
@@ -431,7 +442,7 @@ func (h *hlsSession) load() error {
 // reason when the stream is not one the proxy can fold; the playlist then goes to the
 // client as it is.
 func (p *proxy) openHLS(ctx context.Context, header http.Header, base *url.URL, text []byte) (*hlsSession, *refusal) {
-	h := &hlsSession{p: p, ctx: ctx, header: header, media: base}
+	h := &hlsSession{p: p, ctx: ctx, header: header, media: base, loaded: time.Now()}
 	for level := 0; bytes.Contains(text, []byte("#EXT-X-STREAM-INF")); level++ {
 		uri := pickVariant(text)
 		if uri == "" || level == masterLevels {
@@ -442,6 +453,7 @@ func (p *proxy) openHLS(ctx context.Context, header http.Header, base *url.URL, 
 			return nil, refusalFor("variant playlist:", err)
 		}
 		var final *url.URL
+		h.loaded = time.Now()
 		if text, final, err = h.get(u, maxPlaylist); err != nil {
 			return nil, refusalFor("variant playlist:", err)
 		}
@@ -452,8 +464,8 @@ func (p *proxy) openHLS(ctx context.Context, header http.Header, base *url.URL, 
 		return nil, h.pl.refusal
 	}
 	at := 0
-	if n := len(h.pl.segments); !h.pl.ended && n > hlsBehind {
-		at = n - hlsBehind
+	if !h.pl.ended {
+		at = h.pl.liveStart()
 	}
 	h.next = h.pl.seq + uint64(at)
 	first, title, err := h.audio(h.pl.segments[at], h.next)
@@ -471,6 +483,7 @@ func (p *proxy) openHLS(ctx context.Context, header http.Header, base *url.URL, 
 	h.first, h.firstTitle = first, title
 	h.next++
 	h.last = segName(h.pl.segments[at].uri)
+	h.seenSeq = h.pl.seq
 	return h, nil
 }
 
@@ -504,6 +517,7 @@ func (h *hlsSession) run(out func(audio []byte, title string)) string {
 			h.last = segName(seg.uri)
 			sent = true
 		}
+		h.seenSeq = pl.seq
 		if sent {
 			lastNew = time.Now()
 		}
@@ -513,19 +527,41 @@ func (h *hlsSession) run(out func(audio []byte, title string)) string {
 		if time.Since(lastNew) > 2*idle {
 			return "no new segments from upstream"
 		}
-		// A playlist that just changed is asked for again after a segment's length, one
-		// that did not after half of that.
-		wait := pl.target
-		if !sent {
-			wait /= 2
+		// The playlist is asked for again a segment's length after it was last asked for, not
+		// after the segments were fetched: on a slow server those fetches take a good part of
+		// that time, and waiting a whole segment after them falls behind a little each round.
+		// A playlist that did not change is asked for again after half of that.
+		every := pl.target
+		if n := len(pl.segments); n > 0 && pl.segments[n-1].dur > 0 && pl.segments[n-1].dur < every {
+			every = pl.segments[n-1].dur
 		}
+		if !sent {
+			every /= 2
+		}
+		wait := max(every, time.Second) - time.Since(h.loaded)
 		select {
 		case <-h.ctx.Done():
 			return "nobody listening"
-		case <-time.After(max(wait, time.Second)):
+		case <-time.After(max(wait, 0)):
 		}
 		h.load() // on failure the old playlist stays and the next round tries again
 	}
+}
+
+// liveStart gives the index where a client starts in a live playlist: far enough before
+// its end that the client has some seconds of audio in hand (hlsLead, and hlsBehind
+// segments at least), as far as the playlist reaches back.
+func (pl *mediaPlaylist) liveStart() int {
+	at, lead := len(pl.segments), time.Duration(0)
+	for at > 0 && (lead < hlsLead || len(pl.segments)-at < hlsBehind) {
+		at--
+		d := pl.segments[at].dur
+		if d <= 0 {
+			d = pl.target
+		}
+		lead += d
+	}
+	return at
 }
 
 // segName is what names a segment from one playlist to the next: its address without the
@@ -560,11 +596,17 @@ func (h *hlsSession) position(pl *mediaPlaylist) int {
 		if unique && found >= 0 {
 			return found + 1
 		}
+		// Our last segment has left the playlist. With sequence numbers that do not move
+		// (one server answers every playlist with a single new segment, numbered 0) all of
+		// it came after that segment.
+		if unique && pl.seq <= h.seenSeq {
+			return 0
+		}
 	}
 	end := pl.seq + uint64(len(pl.segments))
 	if h.next < pl.seq || h.next > end {
 		// we fell out of the window, or the station started its numbering again
-		return max(0, len(pl.segments)-hlsBehind)
+		return pl.liveStart()
 	}
 	return int(h.next - pl.seq)
 }

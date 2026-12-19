@@ -33,7 +33,8 @@ type config struct {
 	idle           time.Duration
 	foldHLS        bool          // play HLS for the client and send it one continuous stream
 	share          bool          // one station connection for all clients playing it
-	burst          int           // bytes of recent audio a joining client is sent first
+	burst          int           // bytes of recent audio a joining client is sent first, at least
+	burstTime      time.Duration // and the audio that came in over this last time
 	linger         time.Duration // how long a shared connection outlives its last client
 	listen6        bool          // accept clients over IPv6 as well
 	upstream6      bool          // reach stations over IPv6 when they have such an address
@@ -60,7 +61,8 @@ func main() {
 	flag.DurationVar(&cfg.idle, "idle", 30*time.Second, "close a stream when no data moved for this long")
 	flag.BoolVar(&cfg.foldHLS, "hls", true, "turn HLS streams into one continuous AAC or MP3 stream")
 	flag.BoolVar(&cfg.share, "share", true, "play a station once for all clients that ask for it (MP3, AAC and HLS)")
-	burstKB := flag.Int("burst", 64, "kilobytes of recent audio sent first to a client that joins a shared stream")
+	burstKB := flag.Int("burst", 64, "kilobytes of recent audio sent first to a client that joins a shared stream, at least")
+	flag.DurationVar(&cfg.burstTime, "burst-time", 12*time.Second, "a client that joins a shared stream is first sent the audio that came in over this last time")
 	flag.DurationVar(&cfg.linger, "linger", 10*time.Second, "keep a shared station connection this long after its last client left")
 	flag.BoolVar(&cfg.listen6, "listen6", false, "accept clients over IPv6 as well (the radios this is for speak only IPv4)")
 	flag.BoolVar(&cfg.upstream6, "upstream6", true, "reach stations over IPv6 when they have such an address; -upstream6=false for IPv4 only")
