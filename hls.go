@@ -256,6 +256,7 @@ type hlsSession struct {
 	media  *url.URL // the media playlist
 	pl     *mediaPlaylist
 	next   uint64 // sequence number of the next segment to send
+	last   string // name of the last segment sent (segName), to find our place in the next playlist
 	demux  *tsDemux
 	codec  string // aac or mp3
 	keys   map[string][]byte
@@ -469,6 +470,7 @@ func (p *proxy) openHLS(ctx context.Context, header http.Header, base *url.URL, 
 	}
 	h.first, h.firstTitle = first, title
 	h.next++
+	h.last = segName(h.pl.segments[at].uri)
 	return h, nil
 }
 
@@ -481,15 +483,10 @@ func (h *hlsSession) run(out func(audio []byte, title string)) string {
 	lastNew := time.Now()
 	for {
 		pl := h.pl
-		end := pl.seq + uint64(len(pl.segments))
-		if h.next < pl.seq || h.next > end+uint64(len(pl.segments)) {
-			// we fell out of the window, or the station started its numbering again
-			at := max(0, len(pl.segments)-hlsBehind)
-			h.next = pl.seq + uint64(at)
-		}
 		sent := false
-		for ; h.next < end; h.next++ {
-			seg := pl.segments[h.next-pl.seq]
+		for at := h.position(pl); at < len(pl.segments); at++ {
+			seg := pl.segments[at]
+			h.next = pl.seq + uint64(at)
 			b, title, err := h.audio(seg, h.next)
 			if err != nil && h.ctx.Err() == nil {
 				b, title, err = h.audio(seg, h.next) // once more, then go on without it
@@ -503,6 +500,8 @@ func (h *hlsSession) run(out func(audio []byte, title string)) string {
 			if err == nil {
 				out(b, title)
 			}
+			h.next++
+			h.last = segName(seg.uri)
 			sent = true
 		}
 		if sent {
@@ -527,4 +526,45 @@ func (h *hlsSession) run(out func(audio []byte, title string)) string {
 		}
 		h.load() // on failure the old playlist stays and the next round tries again
 	}
+}
+
+// segName is what names a segment from one playlist to the next: its address without the
+// query, which some servers change on every reload (a session id in each segment address).
+func segName(uri string) string {
+	if i := strings.IndexByte(uri, '?'); i >= 0 {
+		return uri[:i]
+	}
+	return uri
+}
+
+// position gives the index in pl of the next segment to send. The segment after the last
+// one sent is found by its name where the names tell segments apart: some servers number
+// every playlist from 1 again (each reload opens a new session), so the sequence number
+// alone would say nothing new ever comes. Otherwise, or when that segment has left the
+// window, the sequence number decides; one out of the window starts again near the end.
+func (h *hlsSession) position(pl *mediaPlaylist) int {
+	if h.last != "" {
+		seen := make(map[string]bool, len(pl.segments))
+		found, unique := -1, true
+		for i, s := range pl.segments {
+			name := segName(s.uri)
+			if seen[name] {
+				unique = false
+				break
+			}
+			seen[name] = true
+			if name == h.last {
+				found = i
+			}
+		}
+		if unique && found >= 0 {
+			return found + 1
+		}
+	}
+	end := pl.seq + uint64(len(pl.segments))
+	if h.next < pl.seq || h.next > end {
+		// we fell out of the window, or the station started its numbering again
+		return max(0, len(pl.segments)-hlsBehind)
+	}
+	return int(h.next - pl.seq)
 }

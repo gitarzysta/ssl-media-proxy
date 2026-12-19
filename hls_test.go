@@ -428,3 +428,27 @@ func TestFragmentedMP4HLS(t *testing.T) {
 		t.Errorf("frames came as %v", got)
 	}
 }
+
+// Some servers open a new session for every playlist request and number every playlist
+// from 1 again, while the window moves on: the segments are found by name
+func TestHLSSequenceNumberThatNeverMoves(t *testing.T) {
+	media := func(first, count int) string {
+		s := "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:1\n"
+		for i := first; i < first+count; i++ {
+			s += fmt.Sprintf("#EXTINF:1.0,\nseg%d.aac?session=%d\n", i, first)
+		}
+		return s
+	}
+	station := hlsStation(t, media, func(i int) []byte { return adts(2, byte(i)) })
+	_, px := testProxy(t, "http")
+	resp, err := through(px, station.URL+"/radio/master.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got := readFrames(t, resp.Body, 10)
+	want := []byte{2, 2, 3, 3, 4, 4, 5, 5, 6, 6}
+	if !bytes.Equal(got, want) {
+		t.Errorf("segments came as %v, want %v", got, want)
+	}
+}

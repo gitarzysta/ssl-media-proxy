@@ -92,46 +92,53 @@ func newProxy(cfg config) *proxy {
 		CipherSuites: oldAndNewCipherSuites(),
 	}
 
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := dial(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			return &icyConn{Conn: c}, nil
-		},
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := dial(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			host, _, _ := net.SplitHostPort(addr)
-			cfg := tlsCfg.Clone()
-			cfg.ServerName = host
-			tc := tls.Client(c, cfg)
-			hctx, cancel := context.WithTimeout(ctx, dialTimeout)
-			defer cancel()
-			start := time.Now()
-			if err := tc.HandshakeContext(hctx); err != nil {
-				c.Close()
-				return nil, err
-			}
-			if st, _ := ctx.Value(streamKey).(*stream); st != nil {
-				st.addTLS(time.Since(start), tc.ConnectionState().DidResume)
-			}
-			return &icyConn{Conn: tc}, nil
-		},
-		DisableCompression:    true, // audio does not compress, and the radio could not unpack it
-		ResponseHeaderTimeout: headerTimeout,
-		MaxIdleConnsPerHost:   4,
-		IdleConnTimeout:       60 * time.Second,
+	// One transport for what the proxy fetches for itself (HLS playlists and segments, read
+	// whole), with connections kept for the next request; one for the clients' requests,
+	// which are passed on as they arrive, so their chunking is undone at once (icyConn)
+	// and a connection serves one answer.
+	transport := func(dechunk bool) *http.Transport {
+		return &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := dial(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return &icyConn{Conn: c, dechunk: dechunk}, nil
+			},
+			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := dial(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				host, _, _ := net.SplitHostPort(addr)
+				cfg := tlsCfg.Clone()
+				cfg.ServerName = host
+				tc := tls.Client(c, cfg)
+				hctx, cancel := context.WithTimeout(ctx, dialTimeout)
+				defer cancel()
+				start := time.Now()
+				if err := tc.HandshakeContext(hctx); err != nil {
+					c.Close()
+					return nil, err
+				}
+				if st, _ := ctx.Value(streamKey).(*stream); st != nil {
+					st.addTLS(time.Since(start), tc.ConnectionState().DidResume)
+				}
+				return &icyConn{Conn: tc, dechunk: dechunk}, nil
+			},
+			DisableCompression:    true, // audio does not compress, and the radio could not unpack it
+			DisableKeepAlives:     dechunk,
+			ResponseHeaderTimeout: headerTimeout,
+			MaxIdleConnsPerHost:   4,
+			IdleConnTimeout:       60 * time.Second,
+		}
 	}
 	p.client = &http.Client{
-		Transport: tr,
+		Transport: transport(true),
 		// Redirects go back to the client: its next request comes through here as well
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	p.follow = &http.Client{Transport: tr}
+	p.follow = &http.Client{Transport: transport(false)}
 	return p
 }
 
@@ -578,36 +585,6 @@ func (p *proxy) serve(w http.ResponseWriter, r *http.Request, target *url.URL) {
 			return
 		}
 	}
-}
-
-// icyConn lets Go's HTTP client talk to SHOUTcast v1 servers, which answer "ICY 200 OK"
-// instead of "HTTP/1.0 200 OK".
-type icyConn struct {
-	net.Conn
-	checked bool
-	pre     []byte
-}
-
-func (c *icyConn) Read(p []byte) (int, error) {
-	if !c.checked {
-		c.checked = true
-		var b [4]byte
-		n, err := io.ReadFull(c.Conn, b[:])
-		if n == 4 && string(b[:]) == "ICY " {
-			c.pre = []byte("HTTP/1.0 ")
-		} else {
-			c.pre = append([]byte(nil), b[:n]...)
-		}
-		if len(c.pre) == 0 {
-			return 0, err
-		}
-	}
-	if len(c.pre) > 0 {
-		n := copy(p, c.pre)
-		c.pre = c.pre[n:]
-		return n, nil
-	}
-	return c.Conn.Read(p)
 }
 
 // tcpConn digs the TCP socket out of what the transport hands back
