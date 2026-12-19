@@ -64,7 +64,7 @@ ordinary station would. It needs no ffmpeg or other program. The proxy:
 - picks the audio variant of a master playlist;
 - follows the live playlist, starting about 12 s of audio (and at least three segments)
   before its end, as far as the playlist reaches back, so the client has that much in hand;
-  it reloads the playlist every segment length, counted from the previous reload;
+  it reloads the playlist every target duration, counted from the previous reload;
 - takes the audio out of MPEG-TS segments (AAC or MP3, also next to a video track);
 - turns fragmented MP4 (CMAF) segments with AAC into plain AAC frames, using the settings
   from the initialisation segment;

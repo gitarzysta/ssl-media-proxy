@@ -478,15 +478,15 @@ func TestHLSLiveStart(t *testing.T) {
 	}
 }
 
-// A server that is slow with its segments, and whose target duration is longer than its
-// segments: the proxy must reload at the segments' pace, counted from the last reload, or it
-// falls further behind the live edge than the playlist reaches back
+// A server that is slow with its segments: the proxy must reload on a steady rhythm, counted
+// from the last reload, or it falls further behind the live edge with each round, here
+// beyond what the playlist reaches back
 func TestHLSKeepsUpWithSlowSegments(t *testing.T) {
 	start := time.Now()
 	published := func() int { return 3 + int(time.Since(start)/time.Second) } // a new 1 s segment every second
 	media := func(int, int) string {
 		last := published()
-		s := fmt.Sprintf("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:%d\n", last-2)
+		s := fmt.Sprintf("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:%d\n", last-2)
 		for i := last - 2; i <= last; i++ {
 			s += fmt.Sprintf("#EXTINF:1.0,\nseg%d.aac\n", i)
 		}
@@ -502,7 +502,7 @@ func TestHLSKeepsUpWithSlowSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	// read for 12 s; each segment must arrive within 3 s of its publication
+	// read for 12 s; each segment must arrive within 2.2 s of its publication
 	worst := time.Duration(0)
 	for time.Since(start) < 12*time.Second {
 		mark := readFrames(t, resp.Body, 2)[0]
@@ -511,7 +511,7 @@ func TestHLSKeepsUpWithSlowSegments(t *testing.T) {
 			worst = late
 		}
 	}
-	if worst > 3*time.Second {
+	if worst > 2200*time.Millisecond {
 		t.Errorf("a segment arrived %s after it was published", worst)
 	}
 }

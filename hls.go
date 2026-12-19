@@ -527,14 +527,12 @@ func (h *hlsSession) run(out func(audio []byte, title string)) string {
 		if time.Since(lastNew) > 2*idle {
 			return "no new segments from upstream"
 		}
-		// The playlist is asked for again a segment's length after it was last asked for, not
-		// after the segments were fetched: on a slow server those fetches take a good part of
-		// that time, and waiting a whole segment after them falls behind a little each round.
-		// A playlist that did not change is asked for again after half of that.
+		// The playlist is asked for again a target duration after it was last asked for, as
+		// the HLS rules say, not after the segments were fetched: on a slow server those
+		// fetches take a good part of that time, and waiting a whole target duration after
+		// them falls behind a little each round. A playlist that did not change is asked for
+		// again after half of that.
 		every := pl.target
-		if n := len(pl.segments); n > 0 && pl.segments[n-1].dur > 0 && pl.segments[n-1].dur < every {
-			every = pl.segments[n-1].dur
-		}
 		if !sent {
 			every /= 2
 		}
